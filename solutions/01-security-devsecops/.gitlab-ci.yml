@@ -1,0 +1,127 @@
+# Module 01 Solution — Security & DevSecOps
+# All five GitLab security scanners enabled.
+# See SOLUTION_NOTES.md for reasoning behind each decision.
+
+stages:
+  - test
+  - security
+  - build
+  - deploy
+
+# ── Variables ─────────────────────────────────────────────────────────────────
+# PREDEFINED — GitLab injects these automatically at pipeline runtime.
+# You do NOT need to create these in Project → Settings → CI/CD → Variables.
+#
+#   $CI_REGISTRY_IMAGE    → registry.gitlab.com/<your-group>/<your-project>
+#   $CI_COMMIT_SHA        → full 40-character SHA of the commit (e.g. a1b2c3d4...)
+#   $CI_REGISTRY          → registry.gitlab.com
+#   $CI_REGISTRY_USER     → always "gitlab-ci-token" (temporary per-job credential)
+#   $CI_REGISTRY_PASSWORD → short-lived job token for Container Registry auth
+#   $CI_COMMIT_BRANCH     → name of the branch triggering this pipeline (e.g. "main")
+#   $CI_PIPELINE_SOURCE   → what triggered the pipeline: "push", "merge_request_event",
+#                           "schedule", "web", etc.
+#
+# MANUALLY SET — defined here in the variables: block or in CI/CD Settings:
+#   NODE_ENV              → passed to the Node.js app at test time
+#   IMAGE_TAG             → shorthand alias for $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+#   SAST_EXCLUDED_PATHS   → tells the SAST scanner to skip test directories
+#   DS_EXCLUDED_PATHS     → same exclusion for Dependency Scanning
+#   DAST_*                → configure the DAST scanner behaviour
+variables:
+  NODE_ENV: test
+  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+  # SAST: exclude test directories to reduce false positives
+  SAST_EXCLUDED_PATHS: "spec, test, tests, tmp"
+  SAST_ANALYZER_IMAGE_TAG: "3"
+  # Dependency Scanning: same exclusion logic
+  DS_EXCLUDED_PATHS: "spec, test, tests"
+  # DAST: passive scan only for every MR (full scan is a separate nightly job)
+  DAST_FULL_SCAN_ENABLED: "false"
+  DAST_BROWSER_SCAN: "true"
+  DAST_WEBSITE: "http://testphp.vulnweb.com"
+
+# ── Security scanner templates ────────────────────────────────────────────────
+# HOW `template:` WORKS — READ THIS IF YOU ARE NEW TO GITLAB CI:
+#
+# `template:` is a special GitLab keyword. It does NOT refer to a file in this
+# repository. There are no Security/*.yml files to create or commit locally.
+#
+# When GitLab runs this pipeline, it fetches each template directly from
+# GitLab's own built-in library:
+#   https://gitlab.com/gitlab-org/gitlab/-/tree/master/lib/gitlab/ci/templates/Security
+#
+# GitLab injects the jobs defined in those templates into YOUR pipeline automatically.
+# That is why after adding these four lines, your pipeline suddenly gains new jobs:
+#   semgrep-sast              ← injected by Security/SAST.gitlab-ci.yml
+#   gemnasium-dependency_scanning ← injected by Security/Dependency-Scanning.gitlab-ci.yml
+#   secret_detection          ← injected by Security/Secret-Detection.gitlab-ci.yml
+#   container_scanning        ← injected by Security/Container-Scanning.gitlab-ci.yml
+#   dast                      ← injected by Security/DAST.gitlab-ci.yml
+#
+# The templates are maintained by GitLab and update automatically with new rules.
+# You never need to copy or manage these files yourself.
+include:
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/Container-Scanning.gitlab-ci.yml
+  - template: Security/DAST.gitlab-ci.yml
+
+# ── Unit Tests ────────────────────────────────────────────────────────────────
+unit-tests:
+  stage: test
+  image: node:18-alpine
+  script:
+    - npm ci
+    - npm test
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+  interruptible: true
+
+# ── Build Docker image ────────────────────────────────────────────────────────
+# Must complete before Container Scanning runs.
+build-image:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    # All three variables below are predefined by GitLab — no setup needed.
+    # CI_REGISTRY_USER is always "gitlab-ci-token"; CI_REGISTRY_PASSWORD is a
+    # short-lived token scoped to this job. They rotate automatically per job.
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker build -t $IMAGE_TAG .
+    - docker push $IMAGE_TAG
+  rules:
+    # $CI_COMMIT_BRANCH and $CI_PIPELINE_SOURCE are predefined — no setup needed.
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# ── Override Container Scanning to point at the right image ──────────────────
+container_scanning:
+  needs: [build-image]
+  variables:
+    CS_IMAGE: $IMAGE_TAG
+
+# ── Deploy (placeholder — protection added in Module 04) ─────────────────────
+deploy-staging:
+  stage: deploy
+  script:
+    - ./scripts/deploy.sh staging
+  environment:
+    name: staging
+    url: https://staging.myapp.example.com
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  needs: [build-image, unit-tests]
+
+# ── Nightly full DAST scan (commented out — enable after Module 04 setup) ─────
+# dast-nightly:
+#   extends: dast
+#   variables:
+#     DAST_FULL_SCAN_ENABLED: "true"
+#     DAST_WEBSITE: "https://staging.myapp.example.com"
+#   rules:
+#     - if: $CI_PIPELINE_SOURCE == "schedule"

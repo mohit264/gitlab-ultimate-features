@@ -1,0 +1,28 @@
+# Capstone Bonus C — Compliance Framework: Enforce SAST
+# This file goes in a dedicated compliance project.
+# Apply it via: Group → Settings → Compliance → Frameworks → New Framework
+# Pipeline configuration field: <compliance-project-path>/compliance/enforce-sast.yml@main
+#
+# When applied to a project, this job runs BEFORE any of that project's jobs.
+# If SAST is not included, the pipeline fails immediately.
+
+pre-compliance-check:
+  stage: .pre
+  image: alpine:latest
+  script:
+    - echo "Compliance check: verifying SAST is enabled..."
+    - |
+      if grep -q "Security/SAST" "${CI_CONFIG_PATH:-/.gitlab-ci.yml}" 2>/dev/null; then
+        echo "PASS: Security/SAST template is included in this pipeline"
+      else
+        echo "FAIL: Security/SAST.gitlab-ci.yml template is missing"
+        echo ""
+        echo "Required: Add the following to your .gitlab-ci.yml:"
+        echo "  include:"
+        echo "    - template: Security/SAST.gitlab-ci.yml"
+        echo ""
+        echo "This pipeline violates the FinSecure Security Baseline compliance framework."
+        exit 1
+      fi
+  # This job should never be skipped — it is a compliance gate
+  allow_failure: false

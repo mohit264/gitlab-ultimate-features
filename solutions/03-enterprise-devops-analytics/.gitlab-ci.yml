@@ -1,0 +1,185 @@
+# Module 03 Solution — DORA-Enabled Pipeline
+# Key addition over Module 01: named production environment, coverage reports,
+# and DORA-compatible incident tracking setup.
+# See SOLUTION_NOTES.md for the reasoning behind each decision.
+
+stages:
+  - test
+  - security
+  - build
+  - deploy-staging
+  - deploy-production
+
+# ── Variables ─────────────────────────────────────────────────────────────────
+# PREDEFINED — GitLab injects these automatically at pipeline runtime.
+# You do NOT need to create these in Project → Settings → CI/CD → Variables.
+#
+#   $CI_REGISTRY_IMAGE    → registry.gitlab.com/<your-group>/<your-project>
+#   $CI_COMMIT_SHA        → full 40-character SHA of the commit
+#   $CI_REGISTRY          → registry.gitlab.com
+#   $CI_REGISTRY_USER     → always "gitlab-ci-token" (temporary per-job credential)
+#   $CI_REGISTRY_PASSWORD → short-lived job token for Container Registry auth
+#   $CI_COMMIT_BRANCH     → name of the branch (e.g. "main")
+#   $CI_PIPELINE_SOURCE   → "push", "merge_request_event", "schedule", etc.
+#   $CI_API_V4_URL        → https://gitlab.com/api/v4  (or your self-hosted URL)
+#   $CI_PROJECT_ID        → numeric ID of this project (visible in Project → Settings → General)
+#   $CI_PIPELINE_URL      → full URL to the running pipeline
+#   $CI_COMMIT_SHORT_SHA  → first 8 chars of the commit SHA (used in issue titles)
+#
+# MANUALLY SET — defined here or in Project → Settings → CI/CD → Variables:
+#   NODE_ENV, SAST_EXCLUDED_PATHS, DS_EXCLUDED_PATHS — scanner tuning
+#   IMAGE_TAG             → shorthand alias combining $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+#   GITLAB_API_TOKEN      → ⚠ NOT auto-injected — see setup instructions before on-deploy-failure
+variables:
+  NODE_ENV: test
+  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+  SAST_EXCLUDED_PATHS: "spec, test, tests, tmp"
+  DS_EXCLUDED_PATHS: "spec, test, tests"
+
+# HOW `template:` WORKS — READ THIS IF YOU ARE NEW TO GITLAB CI:
+# `template:` is a GitLab keyword, NOT a path to a local file.
+# GitLab fetches these templates from its own built-in library at runtime and
+# injects their jobs into this pipeline automatically. No local files are needed.
+# Library source: gitlab.com/gitlab-org/gitlab/-/tree/master/lib/gitlab/ci/templates/Security
+include:
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
+  - template: Security/Container-Scanning.gitlab-ci.yml
+
+# ── Unit Tests ────────────────────────────────────────────────────────────────
+unit-tests:
+  stage: test
+  image: node:18-alpine
+  script:
+    - npm ci
+    - npm test
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+      # Coverage report feeds into GitLab MR coverage visualization
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/cobertura-coverage.xml
+  coverage: '/Statements\s*:\s*(\d+\.?\d*)%/'
+  interruptible: true
+
+# ── Build Image ───────────────────────────────────────────────────────────────
+build-image:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    # All three variables below are predefined by GitLab — no setup needed.
+    # CI_REGISTRY_USER is always "gitlab-ci-token"; CI_REGISTRY_PASSWORD is a
+    # short-lived token scoped to this job. They rotate automatically per job.
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker build -t $IMAGE_TAG .
+    - docker push $IMAGE_TAG
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+container_scanning:
+  needs: [build-image]
+  variables:
+    CS_IMAGE: $IMAGE_TAG
+
+# ── Staging Deployment ────────────────────────────────────────────────────────
+deploy-staging:
+  stage: deploy-staging
+  image: alpine:latest
+  script:
+    - ./scripts/deploy.sh staging
+  environment:
+    name: staging
+    url: https://staging.myapp.example.com
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  needs: [build-image, unit-tests]
+
+# ── Production Deployment — DORA tracking activates here ─────────────────────
+# The environment name MUST be exactly "production" (case-sensitive) for DORA
+# Deployment Frequency and Lead Time metrics to populate.
+deploy-production:
+  stage: deploy-production
+  image: alpine:latest
+  script:
+    - ./scripts/deploy.sh production
+  environment:
+    # This exact name is what GitLab looks for when computing DORA metrics.
+    name: production
+    url: https://myapp.example.com
+    # Auto-stop after 30 days prevents stale environment records from accumulating
+    auto_stop_in: 30 days
+  rules:
+    # Only deploy from main, and only when manually triggered
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+  needs: [deploy-staging]
+  # allow_failure: false is the default — production deploy failure blocks the pipeline
+
+# ── DORA: Change Failure Rate tracking ───────────────────────────────────────
+# Create an Incident issue automatically if the production deployment fails.
+# This feeds into the Change Failure Rate DORA metric.
+#
+# ⚠️  REQUIRED MANUAL SETUP — $GITLAB_API_TOKEN
+# ─────────────────────────────────────────────
+# Unlike the $CI_* variables above, $GITLAB_API_TOKEN is NOT provided by GitLab.
+# You must create it yourself before this job will work.
+#
+# Step-by-step setup (do this once per project):
+#
+#   1. Create a Personal Access Token:
+#      a. Click your avatar in the top-right corner of GitLab
+#      b. Select "Edit profile"
+#      c. In the left sidebar, click "Access Tokens"
+#      d. Click "Add new token"
+#      e. Name: "ci-incident-creator"  Expiry: (set a date, e.g. 1 year out)
+#      f. Check scope: "api"
+#      g. Click "Create personal access token"
+#      h. COPY the token value — GitLab shows it only once
+#
+#   2. Add the token to your project's CI/CD Variables:
+#      a. Go to your Project → Settings → CI/CD
+#      b. Expand the "Variables" section
+#      c. Click "Add variable"
+#      d. Key:   GITLAB_API_TOKEN
+#         Value: <paste the token you copied>
+#      e. Check "Mask variable" — this prevents the token appearing in job logs
+#      f. Leave "Protect variable" unchecked (or check it if you only need it on protected branches)
+#      g. Click "Add variable"
+#
+#   3. Verify: re-run a pipeline and check the on-deploy-failure job's log.
+#      If you see "401 Unauthorized", the token was not saved correctly.
+#      If you see "403 Forbidden", the token scope is missing "api".
+#
+# Variables used in this job (all predefined except GITLAB_API_TOKEN):
+#   $CI_API_V4_URL       → https://gitlab.com/api/v4 (auto-injected)
+#   $CI_PROJECT_ID       → numeric project ID (auto-injected — visible in Project → Settings → General)
+#   $CI_COMMIT_SHORT_SHA → first 8 chars of the commit SHA (auto-injected)
+#   $CI_PIPELINE_URL     → URL to this pipeline run (auto-injected)
+#   $CI_COMMIT_SHA       → full 40-char SHA (auto-injected)
+#   $CI_COMMIT_BRANCH    → branch name (auto-injected)
+#   $GITLAB_API_TOKEN    → ⚠ NOT auto-injected — must be set manually (see above)
+on-deploy-failure:
+  stage: deploy-production
+  image: alpine:latest
+  script:
+    - apk add --no-cache curl
+    - |
+      curl -s -X POST "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/issues" \
+        -H "PRIVATE-TOKEN: ${GITLAB_API_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d "{
+          \"title\": \"[Incident] Production deploy failed — ${CI_COMMIT_SHORT_SHA}\",
+          \"description\": \"Automated incident for failed deployment.\n\nPipeline: ${CI_PIPELINE_URL}\nCommit: ${CI_COMMIT_SHA}\nBranch: ${CI_COMMIT_BRANCH}\",
+          \"issue_type\": \"incident\",
+          \"labels\": \"incident,production\"
+        }"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: on_failure
+  needs: [deploy-production]

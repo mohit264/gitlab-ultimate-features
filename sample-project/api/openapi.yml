@@ -1,0 +1,142 @@
+openapi: 3.0.0
+info:
+  title: GitLab Ultimate Lab API
+  version: 1.0.0
+  description: |
+    Training application API for GitLab Ultimate lab.
+    Used in Module 01 Section 1.6 — API Fuzz Testing.
+    The FUZZAPI_OPENAPI variable in .gitlab-ci.yml points to this file.
+
+servers:
+  - url: http://localhost:3000
+    description: Local development
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Health check
+      responses:
+        '200':
+          description: Application is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  version:
+                    type: string
+                    example: 1.0.0
+
+  /auth/login:
+    post:
+      operationId: login
+      summary: Authenticate a user and receive a JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 50
+                  example: user1
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+                  example: password123
+      responses:
+        '200':
+          description: Login successful — returns JWT
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      username:
+                        type: string
+                      role:
+                        type: string
+        '400':
+          description: Missing credentials
+        '401':
+          description: Authentication failed
+
+  /payments:
+    post:
+      operationId: processPayment
+      summary: Process a payment transaction
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, currency, recipient]
+              properties:
+                amount:
+                  type: number
+                  minimum: 0.01
+                  maximum: 1000000
+                  example: 250.00
+                currency:
+                  type: string
+                  enum: [USD, EUR, GBP, INR]
+                  example: USD
+                recipient:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: alice@example.com
+                description:
+                  type: string
+                  maxLength: 255
+                  example: Invoice payment
+      responses:
+        '200':
+          description: Payment processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transactionId:
+                    type: string
+                  status:
+                    type: string
+                  timestamp:
+                    type: string
+                  amount:
+                    type: number
+                  currency:
+                    type: string
+                  recipient:
+                    type: string
+        '400':
+          description: Invalid payment data
+        '401':
+          description: Unauthorized — missing or invalid JWT
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

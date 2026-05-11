@@ -1,0 +1,11 @@
+node_modules/
+.npm/
+dist/
+build/
+.env
+*.log
+coverage/
+junit.xml
+.DS_Store
+*.sqlite
+*.db

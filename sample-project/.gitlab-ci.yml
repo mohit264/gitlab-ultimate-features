@@ -1,0 +1,38 @@
+# Starter pipeline — intentionally minimal.
+# Security scanners are NOT included here yet.
+# Module 01 lab: add SAST, Dependency Scanning, Secret Detection, Container Scanning, DAST.
+# Module 04 lab: add Protected Environment, approval gates.
+
+stages:
+  - test
+  - build
+
+variables:
+  NODE_ENV: test
+
+unit-tests:
+  stage: test
+  image: node:18-alpine
+  script:
+    - npm ci
+    - npm test
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+  interruptible: true
+
+build-image:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  variables:
+    IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+  script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker build -t $IMAGE_TAG .
+    - docker push $IMAGE_TAG
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"

@@ -1,0 +1,26 @@
+# CODEOWNERS — Starter file for Module 04 lab.
+# Replace @your-username with actual GitLab usernames or group paths.
+#
+# Format: <path-pattern>  <owner> [additional-owners...]
+# GitLab evaluates from bottom-up; the last matching rule wins.
+
+# Default: everything requires review
+*                               @your-username
+
+# Auth and payments are security-sensitive — require named review
+/app/auth/**                    @your-username
+/app/payments/**                @your-username
+
+# Pipeline config changes must be reviewed by the person who owns infra
+/.gitlab-ci.yml                 @your-username
+/Dockerfile                     @your-username
+/scripts/**                     @your-username
+
+# CODEOWNERS itself requires the lead to approve changes
+/CODEOWNERS                     @your-username
+
+# API spec changes affect API consumers
+/api/**                         @your-username
+
+# Tests: any contributor may update, no special owner required
+/tests/**                       @your-username

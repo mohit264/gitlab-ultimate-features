@@ -1,0 +1,46 @@
+# CODEOWNERS — Complete version for Module 04 lab.
+# GitLab reads this file bottom-to-top. The last matching rule wins.
+# Replace @security-team, @devops-team, @lead-engineer with real usernames or group paths.
+# Format: /path/glob  @owner1 @owner2
+
+# ── Default catch-all ─────────────────────────────────────────────────────────
+# Every file not matched below requires @engineering-team approval.
+# This is the safety net — no file can be merged without at least one review.
+*                               @engineering-team
+
+# ── Documentation ─────────────────────────────────────────────────────────────
+# Docs don't require specialist review — any contributor can update them.
+# (Still requires @engineering-team from the catch-all above — just no specialist needed)
+/docs/**                        @engineering-team
+*.md                            @engineering-team
+
+# ── Infrastructure as Code ────────────────────────────────────────────────────
+# Infra changes can take down production. Require platform team sign-off.
+/terraform/**                   @platform-team @lead-engineer
+/kubernetes/**                  @platform-team @lead-engineer
+/Dockerfile                     @platform-team @devops-team
+/docker-compose*.yml            @platform-team
+
+# ── CI/CD Pipeline Configuration ─────────────────────────────────────────────
+# Pipeline changes can bypass all security controls. Require devops AND security.
+/.gitlab-ci.yml                 @devops-team @security-team
+/compliance/**                  @devops-team @security-team @lead-engineer
+
+# ── Security-Sensitive Application Code ──────────────────────────────────────
+# Auth and payments handle credentials and money.
+# Any change here requires security team sign-off in addition to engineering.
+/app/auth/**                    @security-team @engineering-team
+/app/payments/**                @security-team @engineering-team
+
+# ── API Contract ──────────────────────────────────────────────────────────────
+# OpenAPI spec changes are a contract with consumers.
+/api/**                         @lead-engineer @engineering-team
+
+# ── Deployment Scripts ────────────────────────────────────────────────────────
+/scripts/**                     @devops-team @lead-engineer
+
+# ── This File ─────────────────────────────────────────────────────────────────
+# CODEOWNERS is a security control. Changes must be approved by the lead.
+# If anyone other than @lead-engineer could approve changes here,
+# they could remove themselves from their own review requirements.
+/CODEOWNERS                     @lead-engineer

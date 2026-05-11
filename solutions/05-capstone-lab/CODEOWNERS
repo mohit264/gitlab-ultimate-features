@@ -1,0 +1,12 @@
+# Capstone CODEOWNERS — FinSecure
+# Replace @your-username with real usernames in your GitLab namespace.
+# In a real org, replace with group paths like @finsecure/security-team.
+
+*                               @your-username
+
+# Security-sensitive code — the two areas explicitly called out in the capstone
+/app/auth/**                    @your-username
+/.gitlab-ci.yml                 @your-username
+
+# CODEOWNERS is a security boundary — changes require lead approval
+/CODEOWNERS                     @your-username

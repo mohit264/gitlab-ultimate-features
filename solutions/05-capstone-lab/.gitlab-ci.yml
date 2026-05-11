@@ -1,0 +1,84 @@
+# Module 05 Capstone Solution — FinSecure Complete Pipeline
+# Answers all Task 1 blanks. See SOLUTION_NOTES.md for reasoning.
+
+stages:
+  - test
+  - security
+  - build
+  - deploy
+
+# ── Variables ─────────────────────────────────────────────────────────────────
+# PREDEFINED — GitLab injects these automatically at pipeline runtime.
+# You do NOT need to create these in Project → Settings → CI/CD → Variables.
+#
+#   $CI_REGISTRY          → registry.gitlab.com
+#   $CI_REGISTRY_USER     → always "gitlab-ci-token" (temporary per-job credential)
+#   $CI_REGISTRY_PASSWORD → short-lived job token for Container Registry auth
+#   $CI_REGISTRY_IMAGE    → registry.gitlab.com/<your-group>/<your-project>
+#   $CI_COMMIT_SHA        → full 40-character SHA of the commit
+#   $CI_COMMIT_BRANCH     → current branch name (e.g. "main")
+#
+# MANUALLY SET — defined here:
+#   SAST_EXCLUDED_PATHS, DS_EXCLUDED_PATHS → skip test directories in security scans
+#   NODE_ENV → tells the Node.js app it is running in test mode
+variables:
+  SAST_EXCLUDED_PATHS: "spec, test, tests"
+  DS_EXCLUDED_PATHS: "spec, test, tests"
+  NODE_ENV: test
+
+# Task 1: The three required security scanner templates
+# HOW `template:` WORKS — READ THIS IF YOU ARE NEW TO GITLAB CI:
+# `template:` is a GitLab keyword, NOT a path to a local file.
+# GitLab fetches these templates from its own built-in library at runtime and
+# injects their jobs into this pipeline automatically. No local files are needed.
+# Library source: gitlab.com/gitlab-org/gitlab/-/tree/master/lib/gitlab/ci/templates/Security
+include:
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
+
+# Unit tests — run on every pipeline
+unit-test:
+  stage: test
+  image: node:18-alpine
+  script:
+    - npm ci
+    - npm test
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+  interruptible: true
+
+# Build image — only on main branch pipelines
+build:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    # All three variables below are predefined by GitLab — no setup needed.
+    # CI_REGISTRY_USER is always "gitlab-ci-token"; CI_REGISTRY_PASSWORD is a
+    # short-lived token scoped to this job. They rotate automatically per job.
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker build -t $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA .
+    - docker push $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# Task 1: Production deploy — environment name and when: manual both filled in
+deploy-production:
+  stage: deploy
+  script:
+    - echo "Deploying $CI_COMMIT_SHA to production"
+    - chmod +x scripts/deploy.sh
+    - ./scripts/deploy.sh production
+  environment:
+    # Task 1 answer: "production" — exact name for DORA tracking
+    name: production
+    url: https://finsecure.example.com
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      # Task 1 answer: "manual" — CISO requires human approval before every deploy
+      when: manual
+  needs: [build, unit-test]
